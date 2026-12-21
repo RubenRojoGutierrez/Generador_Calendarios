@@ -1,0 +1,206 @@
+# ==============================================================================
+# ARCHIVO: solver.py
+# ==============================================================================
+# FUNCIONALIDAD:
+#   Motor matemático de optimización basado en Google OR-Tools (CP-SAT Solver).
+#   Recibe un objeto ReglasCuadrante (desde config.py), traduce todas las
+#   reglas laborales y de cobertura a restricciones matemáticas, resuelve el
+#   cuadrante anual y devuelve un diccionario con el turno asignado a cada
+#   equipo cada día del año (o un mensaje de error si las reglas son imposibles).
+#
+# ÍNDICE:
+#   1. Importaciones y constantes internas
+#   2. Generación de la lista de fechas del año
+#   3. Definición del modelo y variables de decisión
+#   4. Restricciones obligatorias (duras)
+#      4.1. Un solo turno por equipo y día
+#      4.2. Paradas totales (todos los equipos en Descanso)
+#      4.3. Días de solo Mañana (sin Tarde ni Noche)
+#      4.4. Cobertura diaria en días normales (M, T, N)
+#      4.5. Jornadas anuales y vacaciones por equipo
+#      4.6. Descansos cortos prohibidos (N->M, N->T, T->M)
+#      4.7. Racha máxima de días consecutivos trabajando
+#   5. Objetivos de equidad (blandos)
+#   6. Ejecución del solver y extracción de resultados
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. IMPORTACIONES Y CONSTANTES INTERNAS
+# ------------------------------------------------------------------------------
+import datetime
+from typing import Dict, List, Optional, Tuple
+
+from ortools.sat.python import cp_model
+
+from config import ReglasCuadrante, TRANSICIONES_PROHIBIDAS, TURNOS
+
+
+# ------------------------------------------------------------------------------
+# 2. GENERACIÓN DE LA LISTA DE FECHAS DEL AÑO
+# ------------------------------------------------------------------------------
+def generar_fechas_anio(anio: int) -> List[str]:
+    """Devuelve todas las fechas del año en formato ISO (AAAA-MM-DD)."""
+    inicio = datetime.date(anio, 1, 1)
+    fin = datetime.date(anio, 12, 31)
+    num_dias = (fin - inicio).days + 1
+    return [(inicio + datetime.timedelta(days=i)).isoformat() for i in range(num_dias)]
+
+
+# ------------------------------------------------------------------------------
+# 3. DEFINICIÓN DEL MODELO Y VARIABLES DE DECISION
+# ------------------------------------------------------------------------------
+def resolver_cuadrante(
+    reglas: ReglasCuadrante,
+) -> Tuple[Optional[Dict[str, Dict[str, str]]], str]:
+    """
+    Construye y resuelve el cuadrante anual según las reglas recibidas.
+
+    Retorna:
+      - resultado: diccionario {fecha_iso: {equipo: codigo_turno}} o None si falla.
+      - mensaje: texto informativo con el estado de la resolución.
+    """
+    fechas = generar_fechas_anio(reglas.anio)
+    num_dias = len(fechas)
+    equipos = reglas.equipos
+    num_equipos = len(equipos)
+
+    # Conjuntos rápidos para consultar fechas especiales en O(1)
+    paradas_set = set(reglas.paradas_totales)
+    solo_manana_set = set(reglas.solo_manana)
+
+    # Creamos el modelo de programación con restricciones (CP-SAT)
+    modelo = cp_model.CpModel()
+
+    # Creamos una variable booleana (0 o 1) por cada combinación (día, equipo, turno).
+    # Si x[(d, e, t)] == 1, significa que el equipo 'e' hace el turno 't' el día 'd'.
+    x: Dict[Tuple[int, int, str], cp_model.IntVar] = {}
+    for d in range(num_dias):
+        for e in range(num_equipos):
+            for t in TURNOS:
+                x[(d, e, t)] = modelo.NewBoolVar(f"x_d{d}_e{e}_{t}")
+
+    # --------------------------------------------------------------------------
+    # 4. RESTRICCIONES OBLIGATORIAS (DURAS)
+    # --------------------------------------------------------------------------
+
+    # --- 4.1. Un solo turno por equipo y día ---
+    for d in range(num_dias):
+        for e in range(num_equipos):
+            modelo.AddExactlyOne(x[(d, e, t)] for t in TURNOS)
+
+    # --- 4.2, 4.3 y 4.4. Paradas, días de solo Mañana y cobertura diaria ---
+    for d, fecha_iso in enumerate(fechas):
+        if fecha_iso in paradas_set:
+            # 4.2. Parada total: ningún equipo trabaja (todos en D o V)
+            for e in range(num_equipos):
+                modelo.Add(x[(d, e, "M")] == 0)
+                modelo.Add(x[(d, e, "T")] == 0)
+                modelo.Add(x[(d, e, "N")] == 0)
+        elif fecha_iso in solo_manana_set:
+            # 4.3. Solo Mañana: sin Tarde ni Noche, al menos 1 equipo en Mañana
+            modelo.Add(sum(x[(d, e, "M")] for e in range(num_equipos)) >= 1)
+            modelo.Add(
+                sum(x[(d, e, "M")] for e in range(num_equipos))
+                <= reglas.cobertura_m_max
+            )
+            modelo.Add(sum(x[(d, e, "T")] for e in range(num_equipos)) == 0)
+            modelo.Add(sum(x[(d, e, "N")] for e in range(num_equipos)) == 0)
+        else:
+            # 4.4. Día normal: aplicar cobertura mínima y máxima configurada
+            modelo.Add(
+                sum(x[(d, e, "M")] for e in range(num_equipos))
+                >= reglas.cobertura_m_min
+            )
+            modelo.Add(
+                sum(x[(d, e, "M")] for e in range(num_equipos))
+                <= reglas.cobertura_m_max
+            )
+            modelo.Add(
+                sum(x[(d, e, "T")] for e in range(num_equipos)) == reglas.cobertura_t
+            )
+            modelo.Add(
+                sum(x[(d, e, "N")] for e in range(num_equipos)) == reglas.cobertura_n
+            )
+
+    # --- 4.5. Jornadas anuales y vacaciones por equipo ---
+    for e in range(num_equipos):
+        jornadas_equipo = sum(
+            x[(d, e, t)] for d in range(num_dias) for t in ("M", "T", "N")
+        )
+        modelo.Add(jornadas_equipo >= reglas.jornadas_min)
+        modelo.Add(jornadas_equipo <= reglas.jornadas_max)
+
+        vacaciones_equipo = sum(x[(d, e, "V")] for d in range(num_dias))
+        modelo.Add(vacaciones_equipo >= reglas.vacaciones_min)
+        modelo.Add(vacaciones_equipo <= reglas.vacaciones_max)
+
+    # --- 4.6. Descansos cortos prohibidos (N->M, N->T, T->M) ---
+    if reglas.prohibir_descanso_corto:
+        for e in range(num_equipos):
+            for d in range(num_dias - 1):
+                for t_hoy, t_manana in TRANSICIONES_PROHIBIDAS:
+                    modelo.Add(x[(d, e, t_hoy)] + x[(d + 1, e, t_manana)] <= 1)
+
+    # --- 4.7. Racha máxima de días consecutivos trabajando ---
+    ventana = reglas.max_dias_seguidos + 1
+    for e in range(num_equipos):
+        for d in range(num_dias - ventana + 1):
+            trabajados_en_ventana = sum(
+                x[(d + k, e, t)] for k in range(ventana) for t in ("M", "T", "N")
+            )
+            modelo.Add(trabajados_en_ventana <= reglas.max_dias_seguidos)
+
+    # --------------------------------------------------------------------------
+    # 5. OBJETIVOS DE EQUIDAD (BLANDOS)
+    # --------------------------------------------------------------------------
+    # Intentamos que el reparto de Mañanas, Tardes y Noches sea lo más parecido
+    # posible entre todos los equipos, minimizando la diferencia entre el equipo
+    # que más hace y el que menos hace de cada turno.
+    penalizaciones = []
+    for t in ("M", "T", "N"):
+        totales_t = [
+            sum(x[(d, e, t)] for d in range(num_dias)) for e in range(num_equipos)
+        ]
+        max_t = modelo.NewIntVar(0, num_dias, f"max_{t}")
+        min_t = modelo.NewIntVar(0, num_dias, f"min_{t}")
+        modelo.AddMaxEquality(max_t, totales_t)
+        modelo.AddMinEquality(min_t, totales_t)
+        penalizaciones.append(max_t - min_t)
+
+    modelo.Minimize(sum(penalizaciones))
+
+    # --------------------------------------------------------------------------
+    # 6. EJECUCIÓN DEL SOLVER Y EXTRACCIÓN DE RESULTADOS
+    # --------------------------------------------------------------------------
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = float(reglas.tiempo_limite_seg)
+    solver.parameters.num_search_workers = 4
+
+    estado = solver.Solve(modelo)
+
+    if estado in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        # Construimos el diccionario final {fecha: {equipo: turno}}
+        resultado: Dict[str, Dict[str, str]] = {}
+        for d, fecha_iso in enumerate(fechas):
+            resultado[fecha_iso] = {}
+            for e, nombre_eq in enumerate(equipos):
+                for t in TURNOS:
+                    if solver.Value(x[(d, e, t)]) == 1:
+                        resultado[fecha_iso][nombre_eq] = t
+                        break
+
+        etiqueta = "óptima" if estado == cp_model.OPTIMAL else "válida (límite de tiempo)"
+        return resultado, f"Solución {etiqueta} encontrada en {solver.WallTime():.2f} s."
+
+    if estado == cp_model.INFEASIBLE:
+        return (
+            None,
+            "Las reglas son matemáticamente imposibles de cumplir a la vez. "
+            "Prueba a relajar las jornadas, la cobertura o las vacaciones.",
+        )
+
+    return (
+        None,
+        "No se encontró solución dentro del tiempo límite. "
+        "Prueba a aumentar el tiempo o suavizar alguna restricción.",
+    )

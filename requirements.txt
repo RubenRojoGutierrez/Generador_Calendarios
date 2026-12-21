@@ -1,0 +1,21 @@
+# ==============================================================================
+# ARCHIVO: requirements.txt
+# ==============================================================================
+# FUNCIONALIDAD:
+#   Lista de dependencias de Python que Streamlit Community Cloud instalará
+#   automáticamente antes de ejecutar la aplicación.
+#
+# ÍNDICE:
+#   1. Interfaz web
+#   2. Motor matemático de optimización
+#   3. Manipulación de tablas y exportación CSV
+# ==============================================================================
+
+# 1. Interfaz web
+streamlit
+
+# 2. Motor matemático de optimización (Google OR-Tools / CP-SAT)
+ortools
+
+# 3. Manipulación de tablas y exportación CSV
+pandas
