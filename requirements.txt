@@ -9,6 +9,7 @@
 #   1. Interfaz web
 #   2. Motor matemático de optimización
 #   3. Manipulación de tablas y exportación CSV
+#   4. Visualización gráfica del calendario (PNG)
 # ==============================================================================
 
 # 1. Interfaz web
@@ -19,3 +20,6 @@ ortools
 
 # 3. Manipulación de tablas y exportación CSV
 pandas
+
+# 4. Visualización gráfica del calendario (PNG)
+matplotlib

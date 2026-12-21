@@ -4,20 +4,22 @@
 # FUNCIONALIDAD:
 #   Interfaz web en Streamlit para el Generador de Calendarios Laborales.
 #   Recoge las reglas desde un formulario en el panel lateral, ejecuta el
-#   motor matemático (solver.py), muestra el resumen de equidad y el cuadrante
-#   en pantalla, y permite descargar el CSV compatible con Turnos Local.
+#   motor matemático (solver.py), muestra el resumen de equidad, el calendario
+#   visual en PNG por meses y la tabla anual, y permite descargar tanto el
+#   CSV compatible con Turnos Local como la imagen PNG del cuadrante.
 #
 # ÍNDICE:
 #   1. Importaciones y configuración inicial de la página
 #   2. Función auxiliar para parsear listas de texto (fechas)
 #   3. Barra lateral: formulario de reglas del cuadrante
 #   4. Ejecución del solver y guardado del resultado en sesión
-#   5. Visualización de resultados (resumen, matriz y descarga CSV)
+#   5. Visualización de resultados (resumen, PNG visual, matriz y descargas)
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
 # 1. IMPORTACIONES Y CONFIGURACIÓN INICIAL DE LA PÁGINA
 # ------------------------------------------------------------------------------
+import matplotlib.pyplot as plt
 import streamlit as st
 
 from config import ReglasCuadrante
@@ -28,6 +30,7 @@ from exporters import (
     generar_vista_matriz,
 )
 from solver import resolver_cuadrante
+from visualizer import figura_a_png_bytes, generar_figura_calendario
 
 st.set_page_config(
     page_title="Generador de Calendarios Laborales",
@@ -189,6 +192,7 @@ if boton_generar:
 
             st.session_state["mensaje"] = mensaje
             st.session_state["anio"] = int(anio)
+            st.session_state["equipos"] = lista_equipos
             st.session_state["df_maestro"] = df_maestro
             st.session_state["df_resumen"] = df_resumen
             st.session_state["df_matriz"] = df_matriz
@@ -197,12 +201,13 @@ if boton_generar:
 
 
 # ------------------------------------------------------------------------------
-# 5. VISUALIZACIÓN DE RESULTADOS (RESUMEN, MATRIZ Y DESCARGA CSV)
+# 5. VISUALIZACIÓN DE RESULTADOS (RESUMEN, PNG VISUAL, MATRIZ Y DESCARGAS)
 # ------------------------------------------------------------------------------
 if "df_maestro" in st.session_state:
     st.success(st.session_state["mensaje"])
 
     anio_res = st.session_state["anio"]
+    equipos_res = st.session_state["equipos"]
     df_maestro = st.session_state["df_maestro"]
     df_resumen = st.session_state["df_resumen"]
     df_matriz = st.session_state["df_matriz"]
@@ -210,16 +215,36 @@ if "df_maestro" in st.session_state:
     st.subheader("Resumen de jornadas y equidad por equipo")
     st.dataframe(df_resumen, use_container_width=True, hide_index=True)
 
-    st.download_button(
-        label=f"Descargar CSV maestro {anio_res} (compatible con Turnos Local)",
-        data=dataframe_a_csv_bytes(df_maestro),
-        file_name=f"turnos_todos_{anio_res}-01-01_a_{anio_res}-12-31.csv",
-        mime="text/csv",
-        type="primary",
-    )
+    # Generamos el calendario visual en PNG
+    fig_cal = generar_figura_calendario(df_matriz, anio_res, equipos_res)
+    png_bytes = figura_a_png_bytes(fig_cal)
+    plt.close(fig_cal)
 
-    st.subheader("Vista calendario anual")
-    st.dataframe(df_matriz, use_container_width=True, hide_index=True)
+    # Dos botones de descarga en paralelo (CSV + PNG)
+    col_d1, col_d2 = st.columns(2)
+    with col_d1:
+        st.download_button(
+            label=f"Descargar CSV maestro {anio_res} (Turnos Local)",
+            data=dataframe_a_csv_bytes(df_maestro),
+            file_name=f"turnos_todos_{anio_res}-01-01_a_{anio_res}-12-31.csv",
+            mime="text/csv",
+            type="primary",
+            use_container_width=True,
+        )
+    with col_d2:
+        st.download_button(
+            label=f"Descargar calendario visual {anio_res} (PNG)",
+            data=png_bytes,
+            file_name=f"calendario_{anio_res}_visual.png",
+            mime="image/png",
+            use_container_width=True,
+        )
+
+    tab_visual, tab_tabla = st.tabs(["Vista visual por meses", "Tabla calendario anual"])
+    with tab_visual:
+        st.image(png_bytes, use_container_width=True)
+    with tab_tabla:
+        st.dataframe(df_matriz, use_container_width=True, hide_index=True)
 else:
     st.info(
         "Ajusta las reglas en el panel izquierdo y pulsa **Generar cuadrante** "
