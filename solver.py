@@ -20,8 +20,9 @@
 #      4.5. Jornadas anuales y vacaciones por equipo
 #      4.6. Descansos cortos prohibidos (N->M, N->T, T->M)
 #      4.7. Racha máxima de días consecutivos trabajando
-#      4.8. Racha mínima de días consecutivos trabajando (flex. fin de año)
-#      4.9. Racha mínima de descansos consecutivos (flex. fin de año)
+#      4.8. Racha mínima de días consecutivos trabajando (hasta fecha ajuste)
+#      4.9. Racha mínima de descansos consecutivos (hasta fecha ajuste)
+#      4.10. Orden biológico estricto M->T->N->D->M (hasta fecha ajuste)
 #   5. Objetivos de equidad (blandos)
 #   6. Ejecución del solver y extracción de resultados
 # ==============================================================================
@@ -34,7 +35,12 @@ from typing import Dict, List, Optional, Tuple
 
 from ortools.sat.python import cp_model
 
-from config import ReglasCuadrante, TRANSICIONES_PROHIBIDAS, TURNOS
+from config import (
+    ReglasCuadrante,
+    TRANSICIONES_NO_BIOLOGICAS,
+    TRANSICIONES_PROHIBIDAS,
+    TURNOS,
+)
 
 
 # ------------------------------------------------------------------------------
@@ -48,8 +54,16 @@ def generar_fechas_anio(anio: int) -> List[str]:
     return [(inicio + datetime.timedelta(days=i)).isoformat() for i in range(num_dias)]
 
 
+def obtener_indice_ajuste(fechas: List[str], dia_ajuste_mm_dd: str) -> int:
+    """Devuelve el índice del día a partir del cual se flexibilizan las reglas."""
+    for i, fecha_iso in enumerate(fechas):
+        if fecha_iso[5:] >= dia_ajuste_mm_dd:
+            return i
+    return len(fechas)
+
+
 # ------------------------------------------------------------------------------
-# 3. DEFINICIÓN DEL MODELO Y VARIABLES DE DECISION
+# 3. DEFINICIÓN DEL MODELO Y VARIABLES DE DECISIÓN
 # ------------------------------------------------------------------------------
 def resolver_cuadrante(
     reglas: ReglasCuadrante,
@@ -66,6 +80,9 @@ def resolver_cuadrante(
     equipos = reglas.equipos
     num_equipos = len(equipos)
 
+    # Día a partir del cual se permiten pequeños desajustes para cuadrar el año
+    idx_ajuste = obtener_indice_ajuste(fechas, reglas.dia_ajuste_fin_anio)
+
     # Conjuntos rápidos para consultar fechas especiales en O(1)
     paradas_set = set(reglas.paradas_totales)
     solo_manana_set = set(reglas.solo_manana)
@@ -74,7 +91,6 @@ def resolver_cuadrante(
     modelo = cp_model.CpModel()
 
     # Variable booleana (0 o 1) por cada combinación (día, equipo, turno).
-    # Si x[(d, e, t)] == 1, el equipo 'e' hace el turno 't' el día 'd'.
     x: Dict[Tuple[int, int, str], cp_model.IntVar] = {}
     # Variable auxiliar: trabaja[(d, e)] == 1 si el equipo hace M, T o N ese día.
     trabaja: Dict[Tuple[int, int], cp_model.IntVar] = {}
@@ -100,13 +116,11 @@ def resolver_cuadrante(
     # --- 4.2, 4.3 y 4.4. Paradas, días de solo Mañana y cobertura diaria ---
     for d, fecha_iso in enumerate(fechas):
         if fecha_iso in paradas_set:
-            # 4.2. Parada total: ningún equipo trabaja (todos en D o V)
             for e in range(num_equipos):
                 modelo.Add(x[(d, e, "M")] == 0)
                 modelo.Add(x[(d, e, "T")] == 0)
                 modelo.Add(x[(d, e, "N")] == 0)
         elif fecha_iso in solo_manana_set:
-            # 4.3. Solo Mañana: sin Tarde ni Noche, al menos 1 equipo en Mañana
             modelo.Add(sum(x[(d, e, "M")] for e in range(num_equipos)) >= 1)
             modelo.Add(
                 sum(x[(d, e, "M")] for e in range(num_equipos))
@@ -115,7 +129,6 @@ def resolver_cuadrante(
             modelo.Add(sum(x[(d, e, "T")] for e in range(num_equipos)) == 0)
             modelo.Add(sum(x[(d, e, "N")] for e in range(num_equipos)) == 0)
         else:
-            # 4.4. Día normal: aplicar cobertura mínima y máxima configurada
             modelo.Add(
                 sum(x[(d, e, "M")] for e in range(num_equipos))
                 >= reglas.cobertura_m_min
@@ -157,41 +170,48 @@ def resolver_cuadrante(
                 <= reglas.max_dias_seguidos
             )
 
-    # --- 4.8. Racha mínima de días consecutivos trabajando (flex. fin de año) ---
-    # Si un equipo empieza a trabajar el día 'd' (el día anterior descansó),
-    # debe trabajar al menos 'min_dias_seguidos' días seguidos.
-    # El bucle se detiene antes de los últimos días para poder cuadrar el año.
+    # --- 4.8. Racha mínima de días consecutivos trabajando (hasta fecha ajuste) ---
     min_w = reglas.min_dias_seguidos
     if min_w > 1:
+        limite_w = min(idx_ajuste, num_dias - min_w + 1)
         for e in range(num_equipos):
-            for d in range(1, num_dias - min_w + 1):
+            for d in range(1, limite_w):
                 for k in range(1, min_w):
-                    # Si trabaja[d-1]==0 y trabaja[d]==1 => trabaja[d+k]==1
                     modelo.Add(
                         trabaja[(d + k, e)] >= trabaja[(d, e)] - trabaja[(d - 1, e)]
                     )
 
-    # --- 4.9. Racha mínima de descansos consecutivos (flex. fin de año) ---
-    # Si un equipo empieza a descansar (D o V) el día 'd' (el día anterior trabajó),
-    # debe descansar al menos 'min_descansos_seguidos' días seguidos.
-    # El bucle se detiene antes de los últimos días para poder cuadrar el año.
+    # --- 4.9. Racha mínima de descansos consecutivos (hasta fecha ajuste) ---
     min_d = reglas.min_descansos_seguidos
     if min_d > 1:
+        limite_d = min(idx_ajuste, num_dias - min_d + 1)
         for e in range(num_equipos):
-            for d in range(1, num_dias - min_d + 1):
+            for d in range(1, limite_d):
                 for k in range(1, min_d):
-                    # Si trabaja[d-1]==1 y trabaja[d]==0 => trabaja[d+k]==0
                     modelo.Add(
                         (1 - trabaja[(d + k, e)])
                         >= trabaja[(d - 1, e)] - trabaja[(d, e)]
                     )
 
+    # --- 4.10. Orden biológico estricto M->T->N->D->M (hasta fecha ajuste) ---
+    if reglas.modo_biologico:
+        limite_bio = min(idx_ajuste, num_dias - 1)
+        for e in range(num_equipos):
+            for d in range(limite_bio):
+                # Permitimos saltar la regla si hoy o mañana es parada o solo mañana
+                if (
+                    fechas[d] in paradas_set
+                    or fechas[d + 1] in paradas_set
+                    or fechas[d] in solo_manana_set
+                    or fechas[d + 1] in solo_manana_set
+                ):
+                    continue
+                for t_hoy, t_manana in TRANSICIONES_NO_BIOLOGICAS:
+                    modelo.Add(x[(d, e, t_hoy)] + x[(d + 1, e, t_manana)] <= 1)
+
     # --------------------------------------------------------------------------
     # 5. OBJETIVOS DE EQUIDAD (BLANDOS)
     # --------------------------------------------------------------------------
-    # Intentamos que el reparto de Mañanas, Tardes y Noches sea lo más parecido
-    # posible entre todos los equipos, minimizando la diferencia entre el equipo
-    # que más hace y el que menos hace de cada turno.
     penalizaciones = []
     for t in ("M", "T", "N"):
         totales_t = [
@@ -215,7 +235,6 @@ def resolver_cuadrante(
     estado = solver.Solve(modelo)
 
     if estado in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        # Construimos el diccionario final {fecha: {equipo: turno}}
         resultado: Dict[str, Dict[str, str]] = {}
         for d, fecha_iso in enumerate(fechas):
             resultado[fecha_iso] = {}
@@ -232,7 +251,8 @@ def resolver_cuadrante(
         return (
             None,
             "Las reglas son matemáticamente imposibles de cumplir a la vez. "
-            "Prueba a relajar los mínimos de rachas, las jornadas o la cobertura.",
+            "Prueba a desactivar el modo biológico estricto, adelantar la fecha de ajuste "
+            "o relajar los mínimos de rachas / cobertura.",
         )
 
     return (

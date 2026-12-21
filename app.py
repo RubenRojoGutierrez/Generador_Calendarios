@@ -88,14 +88,14 @@ with st.sidebar:
                 min_value=1,
                 max_value=10,
                 value=3,
-                help="Mínimo de días seguidos trabajando (se flexibiliza al final del año).",
+                help="Mínimo de días seguidos trabajando (se flexibiliza desde la fecha de ajuste).",
             )
             min_descansos_seguidos = st.number_input(
                 "Descansos mín.",
                 min_value=1,
                 max_value=10,
                 value=2,
-                help="Mínimo de días seguidos de descanso/vacaciones (se flexibiliza al final del año).",
+                help="Mínimo de días seguidos de descanso/vacaciones (se flexibiliza desde la fecha de ajuste).",
             )
         with col_r2:
             max_dias_seguidos = st.number_input(
@@ -105,6 +105,18 @@ with st.sidebar:
                 value=6,
                 help="Máximo de días consecutivos trabajando antes de descansar.",
             )
+
+        st.subheader("Rotación biológica y ajuste")
+        modo_biologico = st.checkbox(
+            "Calendario biológico (M→T→N→D)",
+            value=True,
+            help="Obliga a seguir el orden M→T→N→D→M hasta la fecha de ajuste de fin de año.",
+        )
+        dia_ajuste_fin_anio = st.text_input(
+            "Permitir ajustes desde (MM-DD)",
+            value="12-15",
+            help="A partir de este día (ej. 12-10 o 12-15) se flexibilizan las reglas para cuadrar jornadas.",
+        )
 
         st.subheader("Cobertura diaria")
         col_c1, col_c2 = st.columns(2)
@@ -177,6 +189,8 @@ if boton_generar:
             cobertura_t=int(cob_t),
             cobertura_n=int(cob_n),
             prohibir_descanso_corto=bool(prohibir_corto),
+            modo_biologico=bool(modo_biologico),
+            dia_ajuste_fin_anio=dia_ajuste_fin_anio.strip() or "12-15",
             paradas_totales=texto_a_lista(paradas_texto),
             solo_manana=texto_a_lista(solo_manana_texto),
             tiempo_limite_seg=int(tiempo_limite),
@@ -215,12 +229,10 @@ if "df_maestro" in st.session_state:
     st.subheader("Resumen de jornadas y equidad por equipo")
     st.dataframe(df_resumen, use_container_width=True, hide_index=True)
 
-    # Generamos el calendario visual en PNG
     fig_cal = generar_figura_calendario(df_matriz, anio_res, equipos_res)
     png_bytes = figura_a_png_bytes(fig_cal)
     plt.close(fig_cal)
 
-    # Dos botones de descarga en paralelo (CSV + PNG)
     col_d1, col_d2 = st.columns(2)
     with col_d1:
         st.download_button(

@@ -62,6 +62,23 @@ TRANSICIONES_PROHIBIDAS: List[Tuple[str, str]] = [
     ("T", "M"),
 ]
 
+# Pares (turno_hoy, turno_mañana) prohibidos en modo calendario biológico estricto
+# (solo se permite M->M/T, T->T/N, N->N/D/V, D/V->M/D/V)
+TRANSICIONES_NO_BIOLOGICAS: List[Tuple[str, str]] = [
+    ("M", "N"),
+    ("M", "D"),
+    ("M", "V"),
+    ("T", "M"),
+    ("T", "D"),
+    ("T", "V"),
+    ("N", "M"),
+    ("N", "T"),
+    ("D", "T"),
+    ("D", "N"),
+    ("V", "T"),
+    ("V", "N"),
+]
+
 
 # ------------------------------------------------------------------------------
 # 5. NOMBRES DE LOS DÍAS DE LA SEMANA EN ESPAÑOL
@@ -95,7 +112,7 @@ class ReglasCuadrante:
     vacaciones_min: int = 21
     vacaciones_max: int = 24
 
-    # Límites de rachas consecutivas (los mínimos se flexibilizan al final del año)
+    # Límites de rachas consecutivas (los mínimos se flexibilizan desde el ajuste)
     min_dias_seguidos: int = 3
     max_dias_seguidos: int = 6
     min_descansos_seguidos: int = 2
@@ -108,6 +125,10 @@ class ReglasCuadrante:
 
     # Activa o desactiva la prohibición de transiciones cortas (N->M, N->T, T->M)
     prohibir_descanso_corto: bool = True
+
+    # Modo calendario biológico (M -> T -> N -> D -> M) y fecha de flexibilización
+    modo_biologico: bool = True
+    dia_ajuste_fin_anio: str = "12-15"  # Formato MM-DD
 
     # Fechas especiales en formato ISO (AAAA-MM-DD)
     paradas_totales: List[str] = field(
