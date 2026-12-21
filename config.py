@@ -95,8 +95,10 @@ class ReglasCuadrante:
     vacaciones_min: int = 21
     vacaciones_max: int = 24
 
-    # Límite de días consecutivos trabajando antes de descansar
+    # Límites de rachas consecutivas (los mínimos se flexibilizan al final del año)
+    min_dias_seguidos: int = 3
     max_dias_seguidos: int = 6
+    min_descansos_seguidos: int = 2
 
     # Cobertura diaria requerida en un día normal
     cobertura_m_min: int = 1

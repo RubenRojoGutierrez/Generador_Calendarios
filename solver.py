@@ -14,12 +14,14 @@
 #   3. Definición del modelo y variables de decisión
 #   4. Restricciones obligatorias (duras)
 #      4.1. Un solo turno por equipo y día
-#      4.2. Paradas totales (todos los equipos en Descanso)
+#      4.2. Paradas totales (todos los equipos en Descanso/Vacaciones)
 #      4.3. Días de solo Mañana (sin Tarde ni Noche)
 #      4.4. Cobertura diaria en días normales (M, T, N)
 #      4.5. Jornadas anuales y vacaciones por equipo
 #      4.6. Descansos cortos prohibidos (N->M, N->T, T->M)
 #      4.7. Racha máxima de días consecutivos trabajando
+#      4.8. Racha mínima de días consecutivos trabajando (flex. fin de año)
+#      4.9. Racha mínima de descansos consecutivos (flex. fin de año)
 #   5. Objetivos de equidad (blandos)
 #   6. Ejecución del solver y extracción de resultados
 # ==============================================================================
@@ -71,13 +73,20 @@ def resolver_cuadrante(
     # Creamos el modelo de programación con restricciones (CP-SAT)
     modelo = cp_model.CpModel()
 
-    # Creamos una variable booleana (0 o 1) por cada combinación (día, equipo, turno).
-    # Si x[(d, e, t)] == 1, significa que el equipo 'e' hace el turno 't' el día 'd'.
+    # Variable booleana (0 o 1) por cada combinación (día, equipo, turno).
+    # Si x[(d, e, t)] == 1, el equipo 'e' hace el turno 't' el día 'd'.
     x: Dict[Tuple[int, int, str], cp_model.IntVar] = {}
+    # Variable auxiliar: trabaja[(d, e)] == 1 si el equipo hace M, T o N ese día.
+    trabaja: Dict[Tuple[int, int], cp_model.IntVar] = {}
+
     for d in range(num_dias):
         for e in range(num_equipos):
             for t in TURNOS:
                 x[(d, e, t)] = modelo.NewBoolVar(f"x_d{d}_e{e}_{t}")
+
+            w = modelo.NewBoolVar(f"trabaja_d{d}_e{e}")
+            modelo.Add(w == x[(d, e, "M")] + x[(d, e, "T")] + x[(d, e, "N")])
+            trabaja[(d, e)] = w
 
     # --------------------------------------------------------------------------
     # 4. RESTRICCIONES OBLIGATORIAS (DURAS)
@@ -124,9 +133,7 @@ def resolver_cuadrante(
 
     # --- 4.5. Jornadas anuales y vacaciones por equipo ---
     for e in range(num_equipos):
-        jornadas_equipo = sum(
-            x[(d, e, t)] for d in range(num_dias) for t in ("M", "T", "N")
-        )
+        jornadas_equipo = sum(trabaja[(d, e)] for d in range(num_dias))
         modelo.Add(jornadas_equipo >= reglas.jornadas_min)
         modelo.Add(jornadas_equipo <= reglas.jornadas_max)
 
@@ -145,10 +152,39 @@ def resolver_cuadrante(
     ventana = reglas.max_dias_seguidos + 1
     for e in range(num_equipos):
         for d in range(num_dias - ventana + 1):
-            trabajados_en_ventana = sum(
-                x[(d + k, e, t)] for k in range(ventana) for t in ("M", "T", "N")
+            modelo.Add(
+                sum(trabaja[(d + k, e)] for k in range(ventana))
+                <= reglas.max_dias_seguidos
             )
-            modelo.Add(trabajados_en_ventana <= reglas.max_dias_seguidos)
+
+    # --- 4.8. Racha mínima de días consecutivos trabajando (flex. fin de año) ---
+    # Si un equipo empieza a trabajar el día 'd' (el día anterior descansó),
+    # debe trabajar al menos 'min_dias_seguidos' días seguidos.
+    # El bucle se detiene antes de los últimos días para poder cuadrar el año.
+    min_w = reglas.min_dias_seguidos
+    if min_w > 1:
+        for e in range(num_equipos):
+            for d in range(1, num_dias - min_w + 1):
+                for k in range(1, min_w):
+                    # Si trabaja[d-1]==0 y trabaja[d]==1 => trabaja[d+k]==1
+                    modelo.Add(
+                        trabaja[(d + k, e)] >= trabaja[(d, e)] - trabaja[(d - 1, e)]
+                    )
+
+    # --- 4.9. Racha mínima de descansos consecutivos (flex. fin de año) ---
+    # Si un equipo empieza a descansar (D o V) el día 'd' (el día anterior trabajó),
+    # debe descansar al menos 'min_descansos_seguidos' días seguidos.
+    # El bucle se detiene antes de los últimos días para poder cuadrar el año.
+    min_d = reglas.min_descansos_seguidos
+    if min_d > 1:
+        for e in range(num_equipos):
+            for d in range(1, num_dias - min_d + 1):
+                for k in range(1, min_d):
+                    # Si trabaja[d-1]==1 y trabaja[d]==0 => trabaja[d+k]==0
+                    modelo.Add(
+                        (1 - trabaja[(d + k, e)])
+                        >= trabaja[(d - 1, e)] - trabaja[(d, e)]
+                    )
 
     # --------------------------------------------------------------------------
     # 5. OBJETIVOS DE EQUIDAD (BLANDOS)
@@ -196,7 +232,7 @@ def resolver_cuadrante(
         return (
             None,
             "Las reglas son matemáticamente imposibles de cumplir a la vez. "
-            "Prueba a relajar las jornadas, la cobertura o las vacaciones.",
+            "Prueba a relajar los mínimos de rachas, las jornadas o la cobertura.",
         )
 
     return (

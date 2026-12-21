@@ -9,7 +9,7 @@
 #
 # ÍNDICE:
 #   1. Importaciones y configuración inicial de la página
-#   2. Función auxiliar para parsear listas de texto (equipos y fechas)
+#   2. Función auxiliar para parsear listas de texto (fechas)
 #   3. Barra lateral: formulario de reglas del cuadrante
 #   4. Ejecución del solver y guardado del resultado en sesión
 #   5. Visualización de resultados (resumen, matriz y descarga CSV)
@@ -20,7 +20,7 @@
 # ------------------------------------------------------------------------------
 import streamlit as st
 
-from config import EQUIPOS_DEFAULT, ReglasCuadrante
+from config import ReglasCuadrante
 from exporters import (
     dataframe_a_csv_bytes,
     generar_dataframe_maestro,
@@ -59,10 +59,13 @@ with st.sidebar:
     with st.form("form_reglas"):
         anio = st.number_input("Año", min_value=2024, max_value=2035, value=2027, step=1)
 
-        equipos_texto = st.text_area(
-            "Equipos (uno por línea)",
-            value="\n".join(EQUIPOS_DEFAULT),
-            height=150,
+        num_equipos = st.number_input(
+            "Número de equipos",
+            min_value=2,
+            max_value=20,
+            value=6,
+            step=1,
+            help="Genera automáticamente Equipo 1, Equipo 2, ... hasta el número indicado.",
         )
 
         st.subheader("Jornadas y vacaciones")
@@ -74,12 +77,31 @@ with st.sidebar:
             jornadas_max = st.number_input("Jornadas máx.", 1, 365, 213)
             vacaciones_max = st.number_input("Vacaciones máx.", 0, 100, 24)
 
-        max_dias_seguidos = st.number_input(
-            "Máximo de días seguidos trabajando",
-            min_value=1,
-            max_value=14,
-            value=6,
-        )
+        st.subheader("Rachas consecutivas")
+        col_r1, col_r2 = st.columns(2)
+        with col_r1:
+            min_dias_seguidos = st.number_input(
+                "Días trab. mín.",
+                min_value=1,
+                max_value=10,
+                value=3,
+                help="Mínimo de días seguidos trabajando (se flexibiliza al final del año).",
+            )
+            min_descansos_seguidos = st.number_input(
+                "Descansos mín.",
+                min_value=1,
+                max_value=10,
+                value=2,
+                help="Mínimo de días seguidos de descanso/vacaciones (se flexibiliza al final del año).",
+            )
+        with col_r2:
+            max_dias_seguidos = st.number_input(
+                "Días trab. máx.",
+                min_value=1,
+                max_value=14,
+                value=6,
+                help="Máximo de días consecutivos trabajando antes de descansar.",
+            )
 
         st.subheader("Cobertura diaria")
         col_c1, col_c2 = st.columns(2)
@@ -126,14 +148,14 @@ with st.sidebar:
 # 4. EJECUCIÓN DEL SOLVER Y GUARDADO DEL RESULTADO EN SESIÓN
 # ------------------------------------------------------------------------------
 if boton_generar:
-    lista_equipos = texto_a_lista(equipos_texto)
+    lista_equipos = [f"Equipo {i}" for i in range(1, int(num_equipos) + 1)]
 
-    if len(lista_equipos) == 0:
-        st.error("Debes indicar al menos un equipo.")
-    elif jornadas_min > jornadas_max:
+    if jornadas_min > jornadas_max:
         st.error("Las jornadas mínimas no pueden ser mayores que las máximas.")
     elif vacaciones_min > vacaciones_max:
         st.error("Las vacaciones mínimas no pueden ser mayores que las máximas.")
+    elif min_dias_seguidos > max_dias_seguidos:
+        st.error("Los días trabajados mínimos no pueden superar el máximo.")
     elif cob_m_min > cob_m_max:
         st.error("La cobertura mínima de Mañana no puede superar la máxima.")
     else:
@@ -144,7 +166,9 @@ if boton_generar:
             jornadas_max=int(jornadas_max),
             vacaciones_min=int(vacaciones_min),
             vacaciones_max=int(vacaciones_max),
+            min_dias_seguidos=int(min_dias_seguidos),
             max_dias_seguidos=int(max_dias_seguidos),
+            min_descansos_seguidos=int(min_descansos_seguidos),
             cobertura_m_min=int(cob_m_min),
             cobertura_m_max=int(cob_m_max),
             cobertura_t=int(cob_t),
