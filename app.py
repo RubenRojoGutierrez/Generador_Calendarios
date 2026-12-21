@@ -146,10 +146,11 @@ with st.sidebar:
 
         tiempo_limite = st.slider(
             "Tiempo máximo de cálculo (segundos)",
-            min_value=5,
-            max_value=120,
-            value=30,
-            step=5,
+            min_value=30,
+            max_value=600,
+            value=300,
+            step=30,
+            help="300 segundos = 5 minutos. Con el modo biológico activo conviene darle margen.",
         )
 
         boton_generar = st.form_submit_button(

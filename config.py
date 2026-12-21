@@ -139,4 +139,4 @@ class ReglasCuadrante:
     )
 
     # Tiempo máximo permitido al solver para buscar la mejor solución
-    tiempo_limite_seg: int = 30
+    tiempo_limite_seg: int = 300
