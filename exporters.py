@@ -131,4 +131,7 @@ def generar_vista_matriz(
 
 # ------------------------------------------------------------------------------
 # 5. CONVERSIÓN A CSV DESCARGABLE
-#
+# ------------------------------------------------------------------------------
+def dataframe_a_csv_bytes(df: pd.DataFrame) -> bytes:
+    """Codifica un DataFrame en CSV UTF-8 listo para el botón de descarga."""
+    return df.to_csv(index=False).encode("utf-8")
